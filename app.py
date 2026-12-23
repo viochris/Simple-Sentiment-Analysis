@@ -75,12 +75,79 @@ nlp = load_model(model_name=active_config["model_name"])
 # ==============================================================================
 # 2. MAIN UI LAYOUT (TABS)
 # ==============================================================================
-# Split the interface into batch file processing and single-text analysis tabs.
-tab_file, tab_text = st.tabs(["File", "Text"])
+# Split the interface into single-text analysis and batch file processing tabs.
+tab_text, tab_file = st.tabs(["Text", "File"])
 
 
 # ==============================================================================
-# 3. TAB 1: BATCH PROCESSING (CSV/EXCEL)
+# 3. TAB 1: SINGLE TEXT ANALYSIS & LIME EXPLANATION
+# ==============================================================================
+with tab_text:
+    # Input area for a single review or comment.
+    text_input = st.text_area("Write Your Sentiment Here")
+
+    # Trigger prediction and LIME explanation on button click.
+    if st.button("Send"):
+        # Ensure input contains non-whitespace characters.
+        if text_input.strip():
+            # Run single-text inference with truncation capped at 512 tokens.
+            prediction = nlp(text_input, truncation=True, max_length=512)[0]
+            sentiment = prediction["label"]
+            confidence = float(prediction["score"])
+
+            # Display predicted sentiment and rounded confidence score.
+            st.info(
+                f"**Sentiment:** {sentiment}  \n"
+                f"**Confidence:** {confidence:.2f}"
+            )
+
+            # Classifier wrapper required by LIME to score perturbed text samples.
+            def predict_function(texts):
+                # Normalize array or single-string input into a list of strings.
+                if isinstance(texts, np.ndarray):
+                    texts = texts.tolist()
+                if isinstance(texts, str):
+                    texts = [texts]
+
+                # Replace empty perturbations with '.' to avoid tokenizer errors.
+                validated_texts = [
+                    item if item and item.strip() else "."
+                    for item in texts
+                ]
+
+                # Fetch probability scores for all classes per perturbed sample.
+                predictions = nlp(
+                    validated_texts,
+                    top_k=None,
+                    truncation=True,
+                    max_length=512,
+                )
+
+                # Sort probabilities alphabetically by label to match LIME class_names order.
+                scores = []
+                for pred in predictions:
+                    sorted_pred = sorted(pred, key=lambda x: x["label"])
+                    scores.append([item["score"] for item in sorted_pred])
+
+                return np.array(scores)
+
+            # Generate and embed LIME HTML highlighting the top 5 words for the predicted class.
+            with st.spinner("Analyzing with LIME..."):
+                explainer = LimeTextExplainer(class_names=["negative", "neutral", "positive"])
+                explanation = explainer.explain_instance(
+                    text_instance=text_input,
+                    classifier_fn=predict_function,
+                    num_features=5,
+                    top_labels=1,
+                )
+                components.html(explanation.as_html(), height=800, scrolling=True)
+        else:
+            # Warn user when submitting empty or whitespace-only text.
+            st.warning("⚠️ Please enter a review before clicking Send.")
+
+
+# ==============================================================================
+# 4. TAB 2: BATCH PROCESSING (CSV/EXCEL)
 # ==============================================================================
 with tab_file:
     # File uploader widget scoped per language via key.
@@ -170,23 +237,27 @@ with tab_file:
         if filtered_corpus.empty:
             st.warning(f"No comments found for sentiment '{selected_sentiment}'.")
         else:
-            # Extract top N-grams and convert results into a DataFrame.
-            top_words = active_config["top_words_fn"](
-                corpus=filtered_corpus,
-                n=num_words,
-                ngram_range=ngram_range,
-            )
-            top_words_df = pd.DataFrame(top_words, columns=["Word", "Count"])
+            try:
+                # Extract top N-grams and convert results into a DataFrame.
+                top_words = active_config["top_words_fn"](
+                    corpus=filtered_corpus,
+                    n=num_words,
+                    ngram_range=ngram_range,
+                )
+                top_words_df = pd.DataFrame(top_words, columns=["Word", "Count"])
 
-            # Render N-gram frequency table and bar chart.
-            st.dataframe(top_words_df)
-            st.bar_chart(
-                top_words_df,
-                x="Word",
-                y="Count",
-                x_label="Word",
-                y_label="Frequency",
-            )
+                # Render N-gram frequency table and bar chart.
+                st.dataframe(top_words_df)
+                st.bar_chart(
+                    top_words_df,
+                    x="Word",
+                    y="Count",
+                    x_label="Word",
+                    y_label="Frequency",
+                )
+            except ValueError:
+                # Handle empty vocabulary when only stopwords or short texts remain.
+                st.info("No words to show for this sentiment.")
 
         # Compute sentence count (split on '.', '!', '?') and word count per comment.
         df["Sentence Length"] = df["comment"].astype(str).apply(
@@ -219,69 +290,3 @@ with tab_file:
     else:
         # Prompt message when no file has been uploaded yet.
         st.write("⚠️ No file uploaded yet.")
-
-
-# ==============================================================================
-# 4. TAB 2: SINGLE TEXT ANALYSIS & LIME EXPLANATION
-# ==============================================================================
-with tab_text:
-    # Input area for a single review or comment.
-    text_input = st.text_area("Write Your Sentiment Here")
-
-    # Trigger prediction and LIME explanation on button click.
-    if st.button("Send"):
-        # Ensure input contains non-whitespace characters.
-        if text_input.strip():
-            # Run single-text inference with truncation capped at 512 tokens.
-            prediction = nlp(text_input, truncation=True, max_length=512)[0]
-            sentiment = prediction["label"]
-            confidence = float(prediction["score"])
-
-            # Display predicted sentiment and rounded confidence score.
-            st.info(
-                f"**Sentiment:** {sentiment}  \n"
-                f"**Confidence:** {confidence:.2f}"
-            )
-
-            # Classifier wrapper required by LIME to score perturbed text samples.
-            def predict_function(texts):
-                # Normalize array or single-string input into a list of strings.
-                if isinstance(texts, np.ndarray):
-                    texts = texts.tolist()
-                if isinstance(texts, str):
-                    texts = [texts]
-
-                # Replace empty perturbations with '.' to avoid tokenizer errors.
-                validated_texts = [
-                    item if item and item.strip() else "."
-                    for item in texts
-                ]
-
-                # Fetch probability scores for all classes per perturbed sample.
-                predictions = nlp(
-                    validated_texts,
-                    top_k=None,
-                    truncation=True,
-                    max_length=512,
-                )
-
-                # Sort probabilities alphabetically by label to match LIME class_names order.
-                scores = []
-                for pred in predictions:
-                    sorted_pred = sorted(pred, key=lambda x: x["label"])
-                    scores.append([item["score"] for item in sorted_pred])
-
-                return np.array(scores)
-
-            # Generate and embed LIME HTML highlighting the top 5 contributing words.
-            with st.spinner("Analyzing with LIME..."):
-                explainer = LimeTextExplainer(class_names=["negative", "neutral", "positive"])
-                explanation = explainer.explain_instance(
-                    text_instance=text_input,
-                    classifier_fn=predict_function,
-                    num_features=5,
-                )
-                components.html(explanation.as_html(), height=800, scrolling=True)
-        else:
-            # Warn user when submitting empty or whitespace-only text.
-            st.warning("⚠️ Please enter a review before clicking Send.")
