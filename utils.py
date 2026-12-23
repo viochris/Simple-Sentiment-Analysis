@@ -14,6 +14,10 @@ import nltk
 nltk.download('stopwords', quiet=True)
 from nltk.corpus import stopwords
 
+st.cache_resource()
+def load_model(model_name):
+    return pipeline("sentiment-analysis", model=model_name)
+    
 def get_top_n_words_en(corpus, n, ngram_range):
     """
     Extracts the top N most frequent words or n-grams from an English corpus.
