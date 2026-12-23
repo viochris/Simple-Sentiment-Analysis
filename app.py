@@ -120,8 +120,9 @@ if bahasa == "English":
         if st.button("Send"): 
             if text:
                 # Perform Single Inference
-                sentiment = nlp(text)[0]["label"]     
-                conf = nlp(text)[0]["score"]     
+                prediction = nlp(text, truncation=True, max_length=512)[0]
+                sentiment = prediction["label"]     
+                conf = prediction["score"]     
                 st.info(f"""
                     **Sentiment:** {sentiment}  
                     **Confidence:** {conf:.2f}
@@ -243,8 +244,9 @@ elif bahasa == "Indonesia":
         if st.button("Send"):
             if text:
                 # Perform Single Inference
-                sentiment = nlp(text)[0]["label"]     
-                conf = nlp(text)[0]["score"]     
+                prediction = nlp(text, truncation=True, max_length=512)[0]
+                sentiment = prediction["label"]     
+                conf = prediction["score"]     
                 st.info(f"""
                     **Sentiment:** {sentiment}  
                     **Confidence:** {conf:.2f}
