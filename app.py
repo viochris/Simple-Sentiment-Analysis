@@ -1,287 +1,287 @@
-"""
-Project: Review Sentiment Analyzer
-Author: Silvio Christian, Joe
-Description:
-    This Streamlit application performs sentiment analysis on English and Indonesian text.
-    It leverages Hugging Face Transformer models (RoBERTa) for high-accuracy classification.
-    Features include batch processing (CSV/Excel), interactive visualization (Plotly),
-    and N-gram analysis for insight extraction.
-"""
+# ==============================================================================
+# 0. REQUIRED LIBRARIES & DEPENDENCIES
+# ==============================================================================
+# --- Standard Libraries ---
+import re
 
-import pandas as pd
+# --- Third-Party Utility Libraries ---
 import numpy as np
+import pandas as pd
+import plotly.express as px
+
+# --- Web Dashboard Framework ---
 import streamlit as st
 import streamlit.components.v1 as components
-from transformers import pipeline
-import plotly.express as px
-from utils import load_model, get_top_n_words_en, get_top_n_words_id, convert_for_download
+
+# --- Model Explainability ---
 from lime.lime_text import LimeTextExplainer
-import torch
-import re, time
 
-# ==========================================
-# 1. Language Selection & Session Management
-# ==========================================
-bahasa = st.selectbox("Choose Language: ", ["English", "Indonesia"])
+# --- Local Module Imports ---
+from utils import (
+    convert_for_download,
+    get_top_n_words_en,
+    get_top_n_words_id,
+    load_model,
+)
 
-# Initialize session state to track language changes
-if "last_lang" not in st.session_state:
-    st.session_state.last_lang = bahasa
 
-# Detect if language has changed. If yes, clear memory/cache and reload UI.
-if bahasa != st.session_state.last_lang:
-    st.session_state.clear()
-    st.session_state.bahasa = bahasa
+# ==============================================================================
+# 1. PAGE CONFIGURATION & LANGUAGE SETTINGS
+# ==============================================================================
+# Configure browser tab title and page layout.
+st.set_page_config(
+    page_title="Review Sentiment Analyzer",
+    layout="centered",
+)
+
+# Map each supported language to its model, download filename, and N-gram helper.
+LANGUAGE_CONFIG = {
+    "English": {
+        "model_name": "cardiffnlp/twitter-roberta-base-sentiment-latest",
+        "download_file": "sentiment_english.csv",
+        "top_words_fn": get_top_n_words_en,
+    },
+    "Indonesian": {
+        "model_name": "w11wo/indonesian-roberta-base-sentiment-classifier",
+        "download_file": "sentiment_indonesian.csv",
+        "top_words_fn": get_top_n_words_id,
+    },
+}
+
+# Language selector widget.
+language = st.selectbox(
+    "Choose Language:",
+    options=list(LANGUAGE_CONFIG.keys()),
+    key="language",
+)
+
+# Initialize session state tracker for the active language.
+if "last_language" not in st.session_state:
+    st.session_state.last_language = language
+
+# Reset other session state entries when language changes while keeping the selection.
+if language != st.session_state.last_language:
+    for key in list(st.session_state.keys()):
+        if key != "language":
+            del st.session_state[key]
+    st.session_state.last_language = language
     st.rerun()
 
-# ==========================================
-# 2. Main UI Layout (Tabs)
-# ==========================================
-tab_file, tab_teks = st.tabs(["File", "Text"])
+# Load the active language config and pre-trained RoBERTa pipeline.
+active_config = LANGUAGE_CONFIG[language]
+nlp = load_model(model_name=active_config["model_name"])
 
-# ==========================================
-# 3. Logic: English Analysis
-# ==========================================
-if bahasa == "English":
-    # Load Pre-trained Model: RoBERTa optimized for Sentiment Analysis
-    nlp = load_model(model_name="cardiffnlp/twitter-roberta-base-sentiment-latest")
 
-    with tab_file:
-        # File Uploader Widget
-        file_table_en = st.file_uploader("Please upload your data here!", type=["csv", "xlsx"], key=f"data {bahasa}")
-        
-        if file_table_en is not None:
-            
-            # Data Loading: Handle both CSV and Excel formats
-            if file_table_en.name.endswith(".csv"):
-                df = pd.read_csv(file_table_en)
-            elif file_table_en.name.endswith(".xlsx"):
-                df = pd.read_excel(file_table_en)
-                
-            st.toast("📂 Data successfully loaded. Preparing for processing...")
-            st.write("📊 Preview Data:")
-            st.dataframe(df.head())
-            
-            # Batch Inference: Apply model to the entire column if not already processed
+# ==============================================================================
+# 2. MAIN UI LAYOUT (TABS)
+# ==============================================================================
+# Split the interface into batch file processing and single-text analysis tabs.
+tab_file, tab_text = st.tabs(["File", "Text"])
+
+
+# ==============================================================================
+# 3. TAB 1: BATCH PROCESSING (CSV/EXCEL)
+# ==============================================================================
+with tab_file:
+    # File uploader widget scoped per language via key.
+    uploaded_file = st.file_uploader(
+        "Please upload your data here!",
+        type=["csv", "xlsx"],
+        key=f"data_{language}",
+    )
+
+    # Proceed only after a file has been uploaded.
+    if uploaded_file is not None:
+        # Read CSV or Excel file safely based on file extension.
+        try:
+            if uploaded_file.name.lower().endswith(".csv"):
+                df = pd.read_csv(uploaded_file)
+            elif uploaded_file.name.lower().endswith(".xlsx"):
+                df = pd.read_excel(uploaded_file)
+        except Exception as e:
+            st.error(f"File Error: Could not read the uploaded file.\n\nDetails: {e}")
+            st.stop()
+
+        # Verify the required 'comment' column exists before processing.
+        if "comment" not in df.columns:
+            st.error("Invalid dataset: column 'comment' was not found. Please check your file and try again.")
+            st.stop()
+
+        # Drop missing or whitespace-only comments and reset row indices.
+        df = df.dropna(subset=["comment"])
+        df = df[df["comment"].astype(str).str.strip() != ""].reset_index(drop=True)
+
+        # Stop early if no valid comments remain after filtering.
+        if df.empty:
+            st.warning("No valid comments found in the 'comment' column after removing empty rows.")
+            st.stop()
+
+        # Notify user and display raw dataset preview.
+        st.toast("📂 Data successfully loaded. Preparing for processing...")
+        st.write("📊 Preview Data:")
+        st.dataframe(df.head())
+
+        # Run batch inference once per row only if prediction columns are missing.
+        if "Sentiment" not in df.columns or "Confidence" not in df.columns:
+            predictions = [
+                nlp(comment, truncation=True, max_length=512)[0]
+                for comment in df["comment"].astype(str)
+            ]
+            # Assign predicted labels and confidence scores to DataFrame columns.
             if "Sentiment" not in df.columns:
-                df['Sentiment'] = df['komentar'].apply(lambda x: nlp(x)[0]["label"])
-
+                df["Sentiment"] = [pred["label"] for pred in predictions]
             if "Confidence" not in df.columns:
-                df['Confidence'] = df['komentar'].apply(lambda x: nlp(x)[0]["score"])
-            
-            st.write("📊 Result:")
-            st.dataframe(df.head())
-            
-            # Prepare CSV for Download
-            csv = convert_for_download(df)
-            
-            st.download_button(
-                label="Download CSV",
-                data=csv,
-                file_name="sentiment_english.csv",
-                mime="text/csv",
-                icon=":material/download:",
-            )
-            
-            # Visualization: Sentiment Distribution Pie Chart
-            data = df["Sentiment"].value_counts()
-            fig = px.pie(data, names=data.index, values=data.values, title="How Many?")
-            st.plotly_chart(fig, use_container_width=True)
-            
-            # N-Gram Analysis (Word Frequency)
-            num = st.number_input("How Many K?", min_value = 1, max_value=10, value=5)
-            sentiment = st.selectbox("Choose sentiment: ", ["positive", "negative", "neutral"])
-            ngram = st.slider("Select a range of values", 1, 3, (1, 1))
+                df["Confidence"] = [float(pred["score"]) for pred in predictions]
 
-            # Helper function call to extract top keywords
-            result = get_top_n_words_en(corpus = df[df["Sentiment"] == sentiment]["komentar"], n=num, ngram_range=ngram)
-            result_df = pd.DataFrame(result, columns=["Word", "Jumlah"])
-            st.dataframe(result_df)
-            st.bar_chart(result_df, x="Word", y="Jumlah", x_label="Kata", y_label="Banyaknya kemunculan")
-            
-            # Feature Engineering: Analyze Text Complexity (Sentence & Word Length)
-            df['Panjang Kalimat'] = df["komentar"].apply(lambda x: len([x for x in re.split(r'[.!?]+', x) if x.strip()]))
-            df['Panjang Kata'] = df["komentar"].apply(lambda x: len(x.split()))
-            
-            # Statistical Aggregation
-            data_kalimat = df.groupby("Sentiment")["Panjang Kalimat"].mean().sort_values().reset_index()
-            st.dataframe(data_kalimat)
-            
-            data_kata = df.groupby("Sentiment")["Panjang Kata"].mean().sort_values().reset_index()
-            st.dataframe(data_kata)
-            
-            st.toast("📊 Data processing completed successfully.")
+        # Display processed dataset preview.
+        st.write("📊 Result:")
+        st.dataframe(df.head())
+
+        # Convert processed DataFrame to CSV bytes and render download button.
+        csv = convert_for_download(df)
+        st.download_button(
+            label="Download CSV",
+            data=csv,
+            file_name=active_config["download_file"],
+            mime="text/csv",
+            icon=":material/download:",
+        )
+
+        # Aggregate sentiment counts and render pie chart.
+        sentiment_counts = df["Sentiment"].value_counts().reset_index()
+        sentiment_counts.columns = ["Sentiment", "Count"]
+        fig = px.pie(
+            sentiment_counts,
+            names="Sentiment",
+            values="Count",
+            title="Sentiment Distribution",
+        )
+        st.plotly_chart(fig, use_container_width=True)
+
+        # N-gram analysis controls (top K, target sentiment, and N-gram span).
+        num_words = st.number_input("How Many K?", min_value=1, max_value=10, value=5)
+        selected_sentiment = st.selectbox("Choose sentiment:", ["positive", "negative", "neutral"])
+        ngram_range = st.slider("Select an N-gram range:", 1, 3, (1, 1))
+
+        # Filter comments matching the selected sentiment label.
+        filtered_corpus = df[df["Sentiment"] == selected_sentiment]["comment"].astype(str)
+
+        # Guard against empty subsets before running keyword extraction.
+        if filtered_corpus.empty:
+            st.warning(f"No comments found for sentiment '{selected_sentiment}'.")
         else:
-            st.write("⚠️ Belum ada file yang di-upload")
-            
-    with tab_teks:
-
-        text = st.text_area("Write Your Sentiment Here")
-        if st.button("Send"): 
-            if text:
-                # Perform Single Inference
-                prediction = nlp(text, truncation=True, max_length=512)[0]
-                sentiment = prediction["label"]     
-                conf = prediction["score"]     
-                st.info(f"""
-                    **Sentiment:** {sentiment}  
-                    **Confidence:** {conf:.2f}
-                """)
-
-                def predict_function(texts):
-                    if isinstance(texts, np.ndarray):
-                        texts = texts.tolist()
-                    if isinstance(texts, str):
-                        texts = [texts]
-
-                    validated_text = []
-                    for text in texts:
-                        if not text or text == "":
-                            validated_text.append(".")
-                        else:
-                            validated_text.append(text)
-
-                    predictions = nlp(validated_text, top_k=None) 
-
-                    scores = []
-                    for prediction in predictions:
-                        sorted_pred = sorted(prediction, key=lambda x: x['label'])
-                        
-                        items = [item['score'] for item in sorted_pred]
-                        scores.append(items)
-
-                    return np.array(scores)
-
-                with st.spinner("Analyzing with LIME..."):
-                    explainer = LimeTextExplainer(class_names=['negative', 'neutral', 'positive'])
-                    exp = explainer.explain_instance(
-                        text_instance=text,
-                        classifier_fn=predict_function,
-                        num_features=5 # Top 5 Words
-                    )
-                    html_data = exp.as_html()
-                    components.html(html_data, height=800, scrolling=True)
-        
-# ==========================================
-# 4. Logic: Indonesian Analysis
-# ==========================================
-elif bahasa == "Indonesia":
-    # Load Pre-trained Model: Indo-RoBERTa for Indonesian Sentiment
-    nlp = load_model(model_name="w11wo/indonesian-roberta-base-sentiment-classifier")
-    
-    with tab_file:
-        # File Uploader for Indonesian Data
-        file_table_id = st.file_uploader("Please upload yoru data here!", type=["csv", "xlsx"], key=f"data {bahasa}")
-        if file_table_id is not None:
-            if file_table_id.name.endswith(".csv"):
-                df = pd.read_csv(file_table_id)
-            elif file_table_id.name.endswith(".xlsx"):
-                df = pd.read_excel(file_table_id)
-                
-            st.toast("📂 Data successfully loaded. Preparing for processing...")
-            st.write("📊 Preview Data:")
-            st.dataframe(df.head())
-            
-            # Apply Inference Row-by-Row
-            if "Sentiment" not in df.columns:
-                df['Sentiment'] = df['komentar'].apply(lambda x: nlp(x)[0]["label"])
-
-            if "Confidence" not in df.columns:
-                df['Confidence'] = df['komentar'].apply(lambda x: nlp(x)[0]["score"])
-            
-            st.write("📊 Result:")
-            st.dataframe(df.head())
-            
-            # Prepare Download
-            csv = convert_for_download(df)
-            
-            st.download_button(
-                label="Download CSV",
-                data=csv,
-                file_name="sentiment_indo.csv",
-                mime="text/csv",
-                icon=":material/download:",
+            # Extract top N-grams and convert results into a DataFrame.
+            top_words = active_config["top_words_fn"](
+                corpus=filtered_corpus,
+                n=num_words,
+                ngram_range=ngram_range,
             )
-            
-            # Visualization: Pie Chart
-            data = df["Sentiment"].value_counts()
-            fig = px.pie(data, names=data.index, values=data.values, title="How Many?")
-            st.plotly_chart(fig, use_container_width=True)
-            
-            # N-Gram Analysis Configuration
-            num = st.number_input("How Many K?", min_value = 1, max_value=10, value=5)
-            sentiment = st.selectbox("Choose sentiment: ", ["positive", "negative", "neutral"])
-            ngram = st.slider("Select a range of values", 1, 3, (1, 1))
+            top_words_df = pd.DataFrame(top_words, columns=["Word", "Count"])
 
-            # Extract Top Words (Indonesian Helper Function)
-            result = get_top_n_words_id(corpus = df[df["Sentiment"] == sentiment]["komentar"], n=num, ngram_range=ngram)
-            result_df = pd.DataFrame(result, columns=["Word", "Jumlah"])
-            st.dataframe(result_df)
-            st.bar_chart(result_df, x="Word", y="Jumlah", x_label="Kata", y_label="Banyaknya kemunculan")
-            
-            
-            # Feature Engineering: Text Statistics
-            df['Panjang Kalimat'] = df["komentar"].apply(lambda x: len([x for x in re.split(r'[.!?]+', x) if x.strip()]))
-            df['Panjang Kata'] = df["komentar"].apply(lambda x: len(x.split()))
-            
-            data_kalimat = df.groupby("Sentiment")["Panjang Kalimat"].mean().sort_values().reset_index()
-            st.dataframe(data_kalimat)
-            
-            data_kata = df.groupby("Sentiment")["Panjang Kata"].mean().sort_values().reset_index()
-            st.dataframe(data_kata)
-            
-            st.toast("📊 Data processing completed successfully.")
+            # Render N-gram frequency table and bar chart.
+            st.dataframe(top_words_df)
+            st.bar_chart(
+                top_words_df,
+                x="Word",
+                y="Count",
+                x_label="Word",
+                y_label="Frequency",
+            )
+
+        # Compute sentence count (split on '.', '!', '?') and word count per comment.
+        df["Sentence Length"] = df["comment"].astype(str).apply(
+            lambda x: len([s for s in re.split(r"[.!?]+", x) if s.strip()])
+        )
+        df["Word Count"] = df["comment"].astype(str).apply(lambda x: len(x.split()))
+
+        # Aggregate and display mean sentence length per sentiment.
+        st.write("Average Sentence Length by Sentiment:")
+        avg_sentence_length = (
+            df.groupby("Sentiment")["Sentence Length"]
+            .mean()
+            .sort_values()
+            .reset_index()
+        )
+        st.dataframe(avg_sentence_length)
+
+        # Aggregate and display mean word count per sentiment.
+        st.write("Average Word Count by Sentiment:")
+        avg_word_count = (
+            df.groupby("Sentiment")["Word Count"]
+            .mean()
+            .sort_values()
+            .reset_index()
+        )
+        st.dataframe(avg_word_count)
+
+        # Show completion notification.
+        st.toast("📊 Data processing completed successfully.")
+    else:
+        # Prompt message when no file has been uploaded yet.
+        st.write("⚠️ No file uploaded yet.")
+
+
+# ==============================================================================
+# 4. TAB 2: SINGLE TEXT ANALYSIS & LIME EXPLANATION
+# ==============================================================================
+with tab_text:
+    # Input area for a single review or comment.
+    text_input = st.text_area("Write Your Sentiment Here")
+
+    # Trigger prediction and LIME explanation on button click.
+    if st.button("Send"):
+        # Ensure input contains non-whitespace characters.
+        if text_input.strip():
+            # Run single-text inference with truncation capped at 512 tokens.
+            prediction = nlp(text_input, truncation=True, max_length=512)[0]
+            sentiment = prediction["label"]
+            confidence = float(prediction["score"])
+
+            # Display predicted sentiment and rounded confidence score.
+            st.info(
+                f"**Sentiment:** {sentiment}  \n"
+                f"**Confidence:** {confidence:.2f}"
+            )
+
+            # Classifier wrapper required by LIME to score perturbed text samples.
+            def predict_function(texts):
+                # Normalize array or single-string input into a list of strings.
+                if isinstance(texts, np.ndarray):
+                    texts = texts.tolist()
+                if isinstance(texts, str):
+                    texts = [texts]
+
+                # Replace empty perturbations with '.' to avoid tokenizer errors.
+                validated_texts = [
+                    item if item and item.strip() else "."
+                    for item in texts
+                ]
+
+                # Fetch probability scores for all classes per perturbed sample.
+                predictions = nlp(
+                    validated_texts,
+                    top_k=None,
+                    truncation=True,
+                    max_length=512,
+                )
+
+                # Sort probabilities alphabetically by label to match LIME class_names order.
+                scores = []
+                for pred in predictions:
+                    sorted_pred = sorted(pred, key=lambda x: x["label"])
+                    scores.append([item["score"] for item in sorted_pred])
+
+                return np.array(scores)
+
+            # Generate and embed LIME HTML highlighting the top 5 contributing words.
+            with st.spinner("Analyzing with LIME..."):
+                explainer = LimeTextExplainer(class_names=["negative", "neutral", "positive"])
+                explanation = explainer.explain_instance(
+                    text_instance=text_input,
+                    classifier_fn=predict_function,
+                    num_features=5,
+                )
+                components.html(explanation.as_html(), height=800, scrolling=True)
         else:
-            st.write("⚠️ Belum ada file yang di-upload")
-        
-    with tab_teks:
-        # Chat Interface for Indonesian
-        if "messages_indo" not in st.session_state:
-            st.session_state.messages_indo = []
-        
-        text = st.text_area("Write Your Sentiment Here") 
-
-        if st.button("Send"):
-            if text:
-                # Perform Single Inference
-                prediction = nlp(text, truncation=True, max_length=512)[0]
-                sentiment = prediction["label"]     
-                conf = prediction["score"]     
-                st.info(f"""
-                    **Sentiment:** {sentiment}  
-                    **Confidence:** {conf:.2f}
-                """)
-            
-                def predict_function(texts):
-                    if isinstance(texts, np.ndarray):
-                        texts = texts.tolist()
-                    if isinstance(texts, str):
-                        texts = [texts]
-
-                    validated_text = []
-                    for text in texts:
-                        if not text or text == "":
-                            validated_text.append(".")
-                        else:
-                            validated_text.append(text)
-
-                    predictions = nlp(validated_text, top_k=None) 
-
-                    scores = []
-                    for prediction in predictions:
-                        sorted_pred = sorted(prediction, key=lambda x: x['label'])
-                        
-                        items = [item['score'] for item in sorted_pred]
-                        scores.append(items)
-
-                    return np.array(scores)
-
-                with st.spinner("Analyzing with LIME..."):
-                    explainer = LimeTextExplainer(class_names=['negative', 'neutral', 'positive'])
-                    exp = explainer.explain_instance(
-                        text_instance=text,
-                        classifier_fn=predict_function,
-                        num_features=5 # Top 5 Words
-                    )
-                    html_data = exp.as_html()
-                    components.html(html_data, height=800, scrolling=True)
+            # Warn user when submitting empty or whitespace-only text.
+            st.warning("⚠️ Please enter a review before clicking Send.")
