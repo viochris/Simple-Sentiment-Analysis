@@ -14,7 +14,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 from transformers import pipeline
 import plotly.express as px
-from utils import get_top_n_words_en, get_top_n_words_id, convert_for_download
+from utils import load_model, get_top_n_words_en, get_top_n_words_id, convert_for_download
 from lime.lime_text import LimeTextExplainer
 import torch
 import re, time
@@ -44,7 +44,7 @@ tab_file, tab_teks = st.tabs(["File", "Text"])
 # ==========================================
 if bahasa == "English":
     # Load Pre-trained Model: RoBERTa optimized for Sentiment Analysis
-    nlp = pipeline("sentiment-analysis", model="cardiffnlp/twitter-roberta-base-sentiment-latest")
+    nlp = load_model(model_name="cardiffnlp/twitter-roberta-base-sentiment-latest")
 
     with tab_file:
         # File Uploader Widget
@@ -166,7 +166,7 @@ if bahasa == "English":
 # ==========================================
 elif bahasa == "Indonesia":
     # Load Pre-trained Model: Indo-RoBERTa for Indonesian Sentiment
-    nlp = pipeline("sentiment-analysis", model="w11wo/indonesian-roberta-base-sentiment-classifier")
+    nlp = load_model(model_name="w11wo/indonesian-roberta-base-sentiment-classifier")
     
     with tab_file:
         # File Uploader for Indonesian Data
