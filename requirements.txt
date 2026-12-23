@@ -1,4 +1,4 @@
-streamlit==1.40.2
+streamlit==1.69.0
 pandas==2.2.3
 numpy==1.26.4
 transformers==4.46.3
