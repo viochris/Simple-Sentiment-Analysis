@@ -186,7 +186,7 @@ with tab_file:
         # Notify user and display raw dataset preview.
         st.toast("📂 Data successfully loaded. Preparing for processing...")
         st.write("📊 Preview Data:")
-        st.dataframe(df.head())
+        st.dataframe(df.head(), use_container_width=True)
 
         # Run batch inference once per row only if prediction columns are missing.
         if "Sentiment" not in df.columns or "Confidence" not in df.columns:
