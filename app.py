@@ -48,7 +48,7 @@ if bahasa == "English":
 
     with tab_file:
         # File Uploader Widget
-        file_table_en = st.file_uploader("Please upload yoru data here!", type=["csv", "xlsx"], key=f"data {bahasa}")
+        file_table_en = st.file_uploader("Please upload your data here!", type=["csv", "xlsx"], key=f"data {bahasa}")
         
         if file_table_en is not None:
             
@@ -250,7 +250,7 @@ elif bahasa == "Indonesia":
                     **Confidence:** {conf:.2f}
                 """)
             
-                def predict_function(text):
+                def predict_function(texts):
                     if isinstance(texts, np.ndarray):
                         texts = texts.tolist()
                     if isinstance(texts, str):
