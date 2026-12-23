@@ -48,12 +48,18 @@ LANGUAGE_CONFIG = {
     },
 }
 
-# Language selector widget.
-language = st.selectbox(
-    "Choose Language:",
-    options=list(LANGUAGE_CONFIG.keys()),
-    key="language",
-)
+
+# ==============================================================================
+# 2. SIDEBAR CONTROLS & MODEL LOADING
+# ==============================================================================
+# Place language selection inside the sidebar.
+with st.sidebar:
+    language = st.selectbox(
+        "Choose Language:",
+        options=list(LANGUAGE_CONFIG.keys()),
+        key="language",
+        help="Select the language and matching RoBERTa model used for sentiment analysis.",
+    )
 
 # Initialize session state tracker for the active language.
 if "last_language" not in st.session_state:
@@ -73,21 +79,28 @@ nlp = load_model(model_name=active_config["model_name"])
 
 
 # ==============================================================================
-# 2. MAIN UI LAYOUT (TABS)
+# 3. MAIN UI LAYOUT (TABS)
 # ==============================================================================
 # Split the interface into single-text analysis and batch file processing tabs.
 tab_text, tab_file = st.tabs(["Text", "File"])
 
 
 # ==============================================================================
-# 3. TAB 1: SINGLE TEXT ANALYSIS & LIME EXPLANATION
+# 4. TAB 1: SINGLE TEXT ANALYSIS & LIME EXPLANATION
 # ==============================================================================
 with tab_text:
     # Input area for a single review or comment.
-    text_input = st.text_area("Write Your Sentiment Here")
+    text_input = st.text_area(
+        "Write Your Sentiment Here",
+        help="Enter a single review or comment to predict its sentiment and explain key words with LIME.",
+    )
 
     # Trigger prediction and LIME explanation on button click.
-    if st.button("Send", use_container_width=True):
+    if st.button(
+        "Send",
+        use_container_width=True,
+        help="Click to analyze the text above and generate a LIME explanation.",
+    ):
         # Ensure input contains non-whitespace characters.
         if text_input.strip():
             # Run single-text inference with truncation capped at 512 tokens.
@@ -95,8 +108,15 @@ with tab_text:
             sentiment = prediction["label"]
             confidence = float(prediction["score"])
 
+            # Map sentiment labels to green (positive), red (negative), or blue (neutral).
+            sentiment_box = {
+                "positive": st.success,
+                "negative": st.error,
+                "neutral": st.info,
+            }.get(sentiment.lower(), st.info)
+
             # Display predicted sentiment and rounded confidence score.
-            st.info(
+            sentiment_box(
                 f"**Sentiment:** {sentiment}  \n"
                 f"**Confidence:** {confidence:.2f}"
             )
@@ -149,7 +169,7 @@ with tab_text:
 
 
 # ==============================================================================
-# 4. TAB 2: BATCH PROCESSING (CSV/EXCEL)
+# 5. TAB 2: BATCH PROCESSING (CSV/EXCEL)
 # ==============================================================================
 with tab_file:
     # File uploader widget scoped per language via key.
@@ -157,6 +177,7 @@ with tab_file:
         "Please upload your data here!",
         type=["csv", "xlsx"],
         key=f"data_{language}",
+        help="Upload a CSV or Excel (.xlsx) file containing a column named 'comment' for batch analysis.",
     )
 
     # Proceed only after a file has been uploaded.
@@ -214,6 +235,7 @@ with tab_file:
             file_name=active_config["download_file"],
             mime="text/csv",
             icon=":material/download:",
+            help="Download the analyzed dataset with predicted sentiment and confidence scores as a CSV file.",
         )
 
         # Aggregate sentiment counts and render pie chart.
@@ -228,9 +250,25 @@ with tab_file:
         st.plotly_chart(fig, use_container_width=True)
 
         # N-gram analysis controls (top K, target sentiment, and N-gram span).
-        num_words = st.number_input("How Many K?", min_value=1, max_value=10, value=5)
-        selected_sentiment = st.selectbox("Choose sentiment:", ["positive", "negative", "neutral"])
-        ngram_range = st.slider("Select an N-gram range:", 1, 3, (1, 1))
+        num_words = st.number_input(
+            "How Many K?",
+            min_value=1,
+            max_value=10,
+            value=5,
+            help="Specify how many top frequent words or phrases (1 to 10) to display.",
+        )
+        selected_sentiment = st.selectbox(
+            "Choose sentiment:",
+            ["positive", "negative", "neutral"],
+            help="Filter comments by sentiment label before extracting the most frequent words.",
+        )
+        ngram_range = st.slider(
+            "Select an N-gram range:",
+            1,
+            3,
+            (1, 1),
+            help="Set the word sequence length for N-gram analysis (1 = single words, 2 = bigrams, 3 = trigrams).",
+        )
 
         # Filter comments matching the selected sentiment label.
         filtered_corpus = df[df["Sentiment"] == selected_sentiment]["comment"].astype(str)
