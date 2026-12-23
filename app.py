@@ -87,7 +87,7 @@ with tab_text:
     text_input = st.text_area("Write Your Sentiment Here")
 
     # Trigger prediction and LIME explanation on button click.
-    if st.button("Send"):
+    if st.button("Send", use_container_width=True):
         # Ensure input contains non-whitespace characters.
         if text_input.strip():
             # Run single-text inference with truncation capped at 512 tokens.
