@@ -52,8 +52,14 @@ LANGUAGE_CONFIG = {
 # ==============================================================================
 # 2. SIDEBAR CONTROLS & MODEL LOADING
 # ==============================================================================
-# Place language selection inside the sidebar.
+# Place branding, instructions, and language selection inside the sidebar.
 with st.sidebar:
+    # Sidebar branding header and short subtitle.
+    st.title("Sentiment Analyzer")
+    st.caption("Multilingual Review Analysis & LIME Explainability")
+    st.divider()
+    st.subheader("Settings")
+
     language = st.selectbox(
         "Choose Language:",
         options=list(LANGUAGE_CONFIG.keys()),
@@ -77,10 +83,52 @@ if language != st.session_state.last_language:
 active_config = LANGUAGE_CONFIG[language]
 nlp = load_model(model_name=active_config["model_name"])
 
+# Append active model details, usage guide, and credits to the sidebar.
+with st.sidebar:
+    st.divider()
+    st.subheader("Active Configuration")
+    st.info(
+        f"**Language:** {language}  \n"
+        f"**Model:** `{active_config['model_name']}`"
+    )
+
+    with st.expander("How to Use", expanded=False):
+        st.markdown(
+            "1. Choose **English** or **Indonesian** above.\n"
+            "2. **Text tab:** Enter a single review to get its sentiment, confidence score, and LIME highlights.\n"
+            "3. **File tab:** Upload a `.csv` or `.xlsx` file with a `comment` column for batch analysis and charts."
+        )
+
+    with st.expander("Key Features", expanded=False):
+        st.markdown(
+            "- RoBERTa-based sentiment classification\n"
+            "- LIME word-level explanations\n"
+            "- Batch CSV/Excel inference & export\n"
+            "- Sentiment distribution & N-gram analysis"
+        )
+
+    st.divider()
+    st.caption("Built with Streamlit, Transformers & LIME")
+    st.caption("Authors: Silvio Christian, Joe")
+
 
 # ==============================================================================
 # 3. MAIN UI LAYOUT (TABS)
 # ==============================================================================
+# Display main page header, description, and quick overview metrics above the tabs.
+st.title("Review Sentiment Analyzer")
+st.markdown(
+    "Analyze English and Indonesian reviews using **RoBERTa** Transformers "
+    "with **LIME** explainability, batch file processing, and N-gram insights."
+)
+
+col_lang, col_classes, col_tokens = st.columns(3)
+col_lang.metric("Active Language", language)
+col_classes.metric("Classes", "3 Labels")
+col_tokens.metric("Max Tokens", "512")
+
+st.divider()
+
 # Split the interface into single-text analysis and batch file processing tabs.
 tab_text, tab_file = st.tabs(["Text", "File"])
 
@@ -330,3 +378,14 @@ with tab_file:
     else:
         # Prompt message when no file has been uploaded yet.
         st.write("⚠️ No file uploaded yet.")
+
+
+# ==============================================================================
+# 6. FOOTER
+# ==============================================================================
+# Display a subtle footer below the active tab content.
+st.divider()
+st.caption(
+    f"Powered by `{active_config['model_name']}` | "
+    "Sentiment labels: Positive, Neutral, Negative"
+)
