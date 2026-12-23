@@ -227,44 +227,104 @@ with tab_text:
                 for spine in ax.spines.values():
                     spine.set_color("#444444")
 
-            # Wrap the raw HTML inside a custom dark-mode container using inline CSS.
-            lime_html_with_bg = f"""
-            <div style='background-color: #1E1E1E; padding: 25px; border-radius: 12px;
-                        box-shadow: 0 8px 16px rgba(0,0,0,0.5); border-top: 6px solid #00C9FF;
-                        font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #E0E0E0;'>
-                <style>
-                    /* Match iframe background and scrollbars with dark mode */
-                    html, body {{
-                        margin: 0;
-                        padding: 0;
-                        background-color: #1E1E1E;
-                        color: #E0E0E0;
-                        color-scheme: dark;
-                    }}
-                    /* Override LIME's default black text elements for dark mode compatibility */
-                    svg text {{ fill: #E0E0E0 !important; }}
-                    h3, p {{ color: #E0E0E0 !important; }}
-                    /* Keep dark text on highlighted word chips so they remain readable */
-                    span[style*="background-color"] {{
-                        color: #111111 !important;
-                        border-radius: 3px;
-                        padding: 1px 4px;
-                    }}
-                    table {{ color: #E0E0E0 !important; }}
-                    .lime-table th, .lime-table td {{ border-color: #444444 !important; }}
-                </style>
-                <h2 style='color: #FFFFFF; margin-top: 0; margin-bottom: 5px; font-weight: 700;'>
-                    🧠 AI Decision Breakdown
-                </h2>
-                <p style='color: #A0AEC0; font-size: 15px; margin-top: 0; margin-bottom: 25px; font-weight: 500;'>
-                    A transparent view of which words positively or negatively impacted the sentiment prediction.
-                </p>
-                {html_data}
-            </div>
+            # Extract LIME <head> and <body> contents to avoid nesting a full HTML document inside a div.
+            head_match = re.search(r"<head[^>]*>(.*)</head>", html_data, flags=re.DOTALL | re.IGNORECASE)
+            body_match = re.search(r"<body[^>]*>(.*)</body>", html_data, flags=re.DOTALL | re.IGNORECASE)
+            lime_head = head_match.group(1) if head_match else ""
+            lime_body = body_match.group(1) if body_match else html_data
+
+            # Override LIME's default black text, inner overflow box, and scrollbar styles for dark mode.
+            style_block = """
+            <style>
+                html, body {
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    background-color: transparent !important;
+                    color: #FFFFFF !important;
+                    color-scheme: dark;
+                    scrollbar-color: #555555 #1E1E1E;
+                }
+                .lime-card .lime,
+                .lime-card .lime p,
+                .lime-card .lime h2,
+                .lime-card .lime h3,
+                .lime-card .lime span,
+                .lime-card .lime div,
+                .lime-card .lime table,
+                .lime-card .lime th,
+                .lime-card .lime td {
+                    color: #FFFFFF !important;
+                }
+                .lime-card svg text,
+                .lime-card svg tspan {
+                    fill: #FFFFFF !important;
+                }
+                .lime-card span[style*="background-color"] {
+                    color: #FFFFFF !important;
+                    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+                    border-radius: 3px;
+                    padding: 1px 4px;
+                }
+                .lime-card .lime.text_div,
+                .lime-card div[style*="overflow"] {
+                    max-width: 100% !important;
+                    max-height: none !important;
+                    height: auto !important;
+                    overflow: visible !important;
+                    box-sizing: border-box !important;
+                }
+                .lime-card .lime.text_div span {
+                    white-space: pre-wrap !important;
+                    word-break: break-word !important;
+                }
+                .lime-card svg {
+                    max-width: 100% !important;
+                    height: auto !important;
+                }
+                .lime-table th, .lime-table td {
+                    border-color: #444444 !important;
+                }
+                ::-webkit-scrollbar {
+                    width: 8px;
+                    height: 8px;
+                }
+                ::-webkit-scrollbar-track {
+                    background: #1E1E1E;
+                }
+                ::-webkit-scrollbar-thumb {
+                    background: #555555;
+                    border-radius: 4px;
+                }
+            </style>
             """
 
-            # Render the generated LIME HTML output directly inside the Streamlit UI.
-            components.html(lime_html_with_bg, height=850, scrolling=True)
+            # Wrap LIME output inside a custom dark-mode card with clean HTML structure.
+            lime_html_with_bg = f"""
+            <!DOCTYPE html>
+            <html>
+            <head>
+                {lime_head}
+                {style_block}
+            </head>
+            <body>
+                <div class="lime-card" style='background-color: #1E1E1E; padding: 25px; border-radius: 12px;
+                            box-shadow: 0 8px 16px rgba(0,0,0,0.5); border-top: 6px solid #00C9FF;
+                            font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;'>
+                    <h2 style='color: #FFFFFF; margin-top: 0; margin-bottom: 5px; font-weight: 700;'>
+                        🧠 AI Decision Breakdown
+                    </h2>
+                    <p style='color: #A0AEC0; font-size: 15px; margin-top: 0; margin-bottom: 25px; font-weight: 500;'>
+                        A transparent view of which words positively or negatively impacted the sentiment prediction.
+                    </p>
+                    {lime_body}
+                </div>
+            </body>
+            </html>
+            """
+
+            # Fit iframe height to the text length to eliminate unused blank space below the card.
+            dynamic_height = min(750, max(500, 440 + (len(text_input) // 70) * 28))
+            components.html(lime_html_with_bg, height=dynamic_height, scrolling=True)
 
             # Render the static Matplotlib figure generated by LIME and free memory.
             st.pyplot(explanation_figure)
